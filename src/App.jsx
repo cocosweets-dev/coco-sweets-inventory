@@ -22,8 +22,9 @@ window.storage = {
       SUPABASE_URL + '/rest/v1/storage?key=eq.' + encodeURIComponent(key) + '&select=value',
       { headers: SB_HDR }
     )
+    if (!res.ok) throw new Error('load failed: ' + res.status)
     const rows = await res.json()
-    if (!rows || !rows.length) throw new Error('not found')
+    if (!Array.isArray(rows) || !rows.length) throw new Error('not found')
     return { key, value: rows[0].value }
   },
   async set(key, value) {
@@ -68,25 +69,6 @@ const DEFAULT_STAFF = [
   { name:"Peace Kwesiaku", pin:"0000", role:"staff" },
   { name:"Motunrayo Agbojo", pin:"0000", role:"staff" },
 ];
-const SEED_ITEMS = [
-  ["RAW-FLO-MIX-001","FLOUR","Bakery","MIX N' BAKE","RAW MATERIAL","grams",27764,5000],
-  ["RAW-SUG-DAN-001","SUGAR","Bakery","DANGOTE","RAW MATERIAL","grams",11803,5000],
-  ["RAW-BUT-TAR-001","BUTTER","Bakery","TAROONA","RAW MATERIAL","grams",15459,3000],
-  ["RAW-POW-DAN-001","POWDERED MILK","Bakery","DANO","RAW MATERIAL","grams",1474,700],
-  ["RAW-YEA-STK-001","YEAST","Bakery","STK ROYAL","RAW MATERIAL","grams",461,50],
-  ["RAW-VAN-BAK-001","VANILLA EXTRACT","Bakery","BAKERS CHAMPION","RAW MATERIAL","grams",782,200],
-  ["RAW-SAL-MR.-001","SALT","Bakery","MR.CHEF","RAW MATERIAL","grams",46,100],
-  ["RAW-EGG-IND-001","EGGS","Bakery","INDUSTRIAL","RAW MATERIAL","pcs",21,15],
-  ["RAW-COC-IND-001","COCOA POWDER","Bakery","INDUSTRIAL","RAW MATERIAL","grams",1604,500],
-  ["RAW-BAK-NAP-001","BAKING POWDER","Bakery","NAPA VALLEY","RAW MATERIAL","grams",1084,200],
-  ["RAW-VEG-MAM-001","VEGETABLE OIL","Bakery","MAMADOR","RAW MATERIAL","grams",5788,3000],
-  ["RAW-BAK-NA-001","BAKING SODA","Bakery","","RAW MATERIAL","grams",269,200],
-  ["RAW-VIN-CHE-001","VINEGAR","Bakery","CHEFS","RAW MATERIAL","grams",3755,150],
-  ["RAW-BAK-BAK-001","BAKER'S CHOICE ICING SUGAR","Bakery","BAKER'S CHOICE","RAW MATERIAL","grams",16383,3000],
-  ["RAW-PIP-MAS-001","PIPING BAGS","Bakery","MASTERS","RAW MATERIAL","pcs",197,20],
-  ["WIP-AME-NA-001","AMERICAN BUTTERCREAM","Bakery","","WIP","grams",10458,0],
-  ["-PET-NA-001","PETTY CASH","","","","",11950,0],
-].map((r,i) => ({ id:"seed-"+i, code:r[0], name:r[1], dept:r[2], brand:r[3], type:r[4], unit:r[5], balance:r[6], reorder:r[7] }));
 
 // ─── Helpers ────────────────────────────────────────────────
 const todayStr = () => new Date().toISOString().slice(0,10);
@@ -152,17 +134,27 @@ export default function App() {
 
   const [killSwitch, setKillSwitch] = useState(false);
 
+  // If the stock can't be loaded, show an error and try again.
+  // Never fall back to sample data: signing in would save it over the real stock.
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadTry, setLoadTry] = useState(0);
+  useEffect(() => {
+    if (!loadFailed) return;
+    const t = setTimeout(() => { setLoadFailed(false); setLoadTry(n => n + 1); }, 10000);
+    return () => clearTimeout(t);
+  }, [loadFailed]);
+
   useEffect(() => {
     (async () => {
       let d;
       try { const r=await window.storage.get("coco-inventory-v2",true); d=r&&r.value?migrate(JSON.parse(r.value)):null; } catch(e){d=null;}
-      if(!d) d={items:SEED_ITEMS,log:[],audit:[],staff:DEFAULT_STAFF};
+      if(!d||!Array.isArray(d.items)) { setLoadFailed(true); return; }
       setData(d);
       setKillSwitch(d.killSwitch||false);
       // only restore the last selected name for convenience — never auto sign in
       try { const s=await window.storage.get("coco-session-v2",false); if(s&&s.value){const sess=JSON.parse(s.value);setLastName(sess.name||"");} } catch(e){}
     })();
-  }, []);
+  }, [loadTry]);
 
   // auto-refresh — pull latest shared data every 30s to stay in sync across devices
   const [lastSync, setLastSync] = useState(null);
@@ -376,7 +368,7 @@ export default function App() {
     <div style={{background:CREAM,minHeight:"100vh",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:12,fontFamily:"'DM Sans',sans-serif",color:BERRY}}>
       <RefreshCw size={28} style={{animation:"spin 1s linear infinite"}}/>
       <style>{`@keyframes spin{to{transform:rotate(360deg)}}`}</style>
-      <span style={{fontSize:15,fontWeight:600}}>Loading inventory…</span>
+      <span style={{fontSize:15,fontWeight:600}}>{loadFailed?"Can't load the stock. Check the internet. Trying again in a few seconds…":"Loading inventory…"}</span>
     </div>
   );
 
@@ -512,7 +504,7 @@ function LoginScreen({staff,onSignIn,onEmergencyReset,killSwitch,defaultName}) {
           <Package size={26} color="#fff"/>
         </div>
         <div style={{fontFamily:"'Patrick Hand',cursive",fontSize:36,color:BERRY,lineHeight:1}}>Coco Sweets</div>
-        <div style={{fontSize:11,letterSpacing:3,textTransform:"uppercase",color:"#9a8576",marginBottom:8}}>Inventory Manager</div>
+        <div style={{fontSize:11,letterSpacing:3,textTransform:"uppercase",color:"#9a8576",marginBottom:8}}>Inventory Manager · v1.2.1</div>
         {tapCount>=3&&tapCount<7&&<div style={{fontSize:11,color:PINK,marginBottom:4}}>{7-tapCount} more tap{7-tapCount!==1?"s":""} for emergency reset…</div>}
         {killSwitch ? (
           <div style={{background:"#fff3f3",border:`1.5px solid ${RED}`,borderRadius:14,padding:"18px 16px",margin:"8px 0 16px",textAlign:"center"}}>
